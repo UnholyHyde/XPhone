@@ -27,8 +27,8 @@ public sealed record PhoneWifiInfo(int FrequencyMhz, int Rssi, int TxLinkMbps)
 public sealed record WifiSpeedResult(double Mbps, double PingMs, double JitterMs, int Lost, int Sent,
     PhoneWifiInfo? Phone, long PcLinkMbps, string PcLinkName, bool PcOnWifi, bool ViaAdb)
 {
-    /// <summary>Битрейт с запасом: половина измеренной скорости (Wi-Fi «плавает»), 4…40 Мбит/с.</summary>
-    public int RecommendedMbps => (int)Math.Clamp(Math.Floor(Mbps * 0.5), 4, 40);
+    /// <summary>Битрейт с запасом: половина измеренной скорости (Wi-Fi «плавает»), 4…100 Мбит/с.</summary>
+    public int RecommendedMbps => (int)Math.Clamp(Math.Floor(Mbps * 0.5), 4, 100);
 
     /// <summary>0 — можно включать «Минимальную задержку», 1 — можно, но возможны рывки, 2 — лучше не включать.</summary>
     public int LowLatencyLevel =>

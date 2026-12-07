@@ -37,6 +37,10 @@ public class BoostService extends Service {
     private String currentGame;
     private final ReentryGate reentry=new ReentryGate();
     private long restartingUntil;
+    /** Возврат настроек после игры ждёт: вдруг игра сейчас перезапустится. */
+    private static final long RESTORE_GRACE_MS = 20_000;
+    private Runnable pendingRestore;
+    private String pendingRestorePkg;
     private String hiddenGame;      // «Скрыть до перезахода»
     private final ForegroundActivities resumedActivities = new ForegroundActivities();
     private boolean foregroundInitialized;
@@ -131,7 +135,7 @@ public class BoostService extends Service {
         if (!Prefs.usageMode(this).hasStream()) StreamPrivacy.stop(this);
         // Связь с ПК нужна и в режиме стрима, когда игровая служба остановлена.
         if (overlay != null) overlay.hideAll();
-        if (currentGame != null) afterGame();
+        if (currentGame != null || pendingRestore != null) afterGame(currentGame, true);
         instance = null;
         super.onDestroy();
     }
@@ -192,7 +196,7 @@ public class BoostService extends Service {
         if(launch==null||launch.getComponent()==null){overlay.toast("Не удалось найти запуск этой игры",R.drawable.ic_alert);return;}
         final String component=launch.getComponent().flattenToString();
         restartingUntil=System.currentTimeMillis()+60000;currentGame=null;hiddenGame=null;reentry.clear();exitSince=0;
-        overlay.hideAll();afterGame();overlay.toast("Перезапускаем игру…",R.drawable.ic_gamepad);
+        overlay.hideAll();afterGame(pkg,false);overlay.toast("Перезапускаем игру…",R.drawable.ic_gamepad);
         Shell.background(()->{
             String result=Shell.restartApp(this,component);
             Shell.onMain(()->{
@@ -210,6 +214,14 @@ public class BoostService extends Service {
         Diagnostics.event(this, "game.start switched=" + switched + " auto_panel=" + Prefs.autoPanel(this));
         android.util.Log.i("XPhone", "game start: " + pkg + " switched=" + switched + " welcome=" + Prefs.welcome(this) + " autoPanel=" + Prefs.autoPanel(this));
         currentGame = pkg;manualUsbRule=false;passByLevel=false;stopBatteryWatch();
+        // Та же игра вернулась — настройки не трогаем; другая — сначала вернуть всё как было.
+        boolean restoreFirst = false;
+        if (pendingRestore != null) {
+            handler.removeCallbacks(pendingRestore);
+            restoreFirst = !pkg.equals(pendingRestorePkg);
+            pendingRestore = null;
+        }
+        final boolean restoreBefore = restoreFirst;
         overlay.hideAll();
         if (!pkg.equals(hiddenGame)) {
             overlay.showHandle(pkg);
@@ -221,6 +233,7 @@ public class BoostService extends Service {
             }
         }
         Shell.background(() -> {
+            if(restoreBefore)restoreAfterGame();
             if(switched)FullFocus.stop(this);
             if(switched && Prefs.restore(this))Booster.restoreAll(this);
             boolean dnd = false;
@@ -257,27 +270,44 @@ public class BoostService extends Service {
 
     private void onGameExit() {
         android.util.Log.i("XPhone", "game exit: " + currentGame);
+        String left = currentGame;
         currentGame = null;
         hiddenGame = null;reentry.clear();
         exitSince = 0;
         overlay.hideAll();
-        afterGame();
+        afterGame(left, false);
         if (streamByGame && Prefs.get(this, Prefs.AUTO_STREAM_STOP, true)) PcLink.requestStop();
         streamByGame = false;
     }
 
-    /** Вернуть всё как было до игры. */
-    private void afterGame() {
+    /**
+     * Вернуть всё как было до игры — не сразу, а через {@link #RESTORE_GRACE_MS}.
+     * Если та же игра вернулась (перезапуск из панели или с ПК), настройки профиля остаются:
+     * иначе игровой режим откатывался на «стандарт» (картинка 75%), а Samsung не даёт
+     * вернуть его, пока игра запущена.
+     */
+    private void afterGame(String pkg, boolean immediate) {
         Diagnostics.event(this, "game.end");
         stopBatteryWatch();
         Dnd.reset();
         passByLevel = false;manualUsbRule=false;
-        Shell.background(() -> {
-            FullFocus.stop(this);TouchSensitivity.restore(this);
-            Mic.restore(this);
-            TouchTrace.restore(this);
-            if (Prefs.restore(this)) Booster.restoreAll(this);
-        });
+        if (pendingRestore != null) handler.removeCallbacks(pendingRestore);
+        pendingRestore = null;
+        if (immediate) { Shell.background(this::restoreAfterGame); return; }
+        Runnable r = new Runnable() { @Override public void run() {
+            if (pendingRestore != this) return;
+            pendingRestore = null;
+            Shell.background(BoostService.this::restoreAfterGame);
+        }};
+        pendingRestore = r; pendingRestorePkg = pkg;
+        handler.postDelayed(r, RESTORE_GRACE_MS);
+    }
+
+    private void restoreAfterGame() {
+        FullFocus.stop(this);TouchSensitivity.restore(this);
+        Mic.restore(this);
+        TouchTrace.restore(this);
+        if (Prefs.restore(this)) Booster.restoreAll(this);
     }
 
     // ── «Питание USB» по проценту заряда ──────────────────────────────

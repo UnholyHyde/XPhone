@@ -5,6 +5,7 @@ namespace XPhone.Settings;
 
 public enum QualityMode { P720, P1080, Custom, Phone }
 public enum AudioMode { PcOnly, Both, Off }
+public enum VideoCodec { H264, H265 }
 
 /// <summary>Настройки трансляции. У каждого телефона — свой профиль.</summary>
 public sealed class PhoneProfile
@@ -13,6 +14,8 @@ public sealed class PhoneProfile
     /// <summary>«Своё значение»: высота картинки (короткая сторона), например 900.</summary>
     public int CustomLines { get; set; } = 900;
     public int Fps { get; set; } = 60;
+    /// <summary>H.265 чётче при том же битрейте; если телефон не умеет — XPhone сам вернёт H.264.</summary>
+    public VideoCodec Codec { get; set; } = VideoCodec.H265;
     /// <summary>0 — авто.</summary>
     public int BitrateMbps { get; set; }
     public bool LowLatency { get; set; }
@@ -21,6 +24,8 @@ public sealed class PhoneProfile
     public bool StayAwake { get; set; } = true;
     public bool Borderless { get; set; }
     public bool AlwaysOnTop { get; set; }
+    /// <summary>Нажатия мышью в окне трансляции уходят на телефон. Выкл — окно только показывает картинку.</summary>
+    public bool MouseControl { get; set; } = true;
     public string WindowTitle { get; set; } = "XPhone — экран телефона";
 
     public int Lines => Quality switch
@@ -42,6 +47,10 @@ public sealed class AppSettings
     public bool AutoConnect { get; set; }
     public int StreamVolume { get; set; } = 100;
     public string? StreamBackdrop { get; set; }
+    /// <summary>Окно трансляции тянется только в пропорциях картинки — без полос фона.</summary>
+    public bool StreamKeepAspect { get; set; } = true;
+    /// <summary>Размер окна трансляции закреплён.</summary>
+    public bool StreamLockSize { get; set; }
     /// <summary>Серийный номер запомненного телефона (одинаков для USB и Wi-Fi).</summary>
     public string? RememberedPhone { get; set; }
     public string? RememberedPhoneName { get; set; }

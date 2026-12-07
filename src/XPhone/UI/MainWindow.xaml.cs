@@ -14,6 +14,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         _vm = new MainViewModel();
         DataContext = _vm;
+        // Новое сообщение (или кнопка в нём) — прокрутить к нему, если окно невысокое.
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MainViewModel.BannerTitle) or nameof(MainViewModel.BannerVisible) && _vm.BannerVisible)
+                Dispatcher.BeginInvoke(() => Banner.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+        };
 
         if (_vm.Settings.WindowLeft is { } l && _vm.Settings.WindowTop is { } t && IsOnScreen(l, t))
         {
@@ -158,6 +164,7 @@ public partial class MainWindow : Window
     private void Support_Click(object sender, RoutedEventArgs e) => new SupportWindow { Owner = this }.ShowDialog();
 
     private void CloseBanner_Click(object sender, RoutedEventArgs e) => _vm.HideBanner();
+    private async void BannerAction_Click(object sender, RoutedEventArgs e) => await _vm.RunBannerActionAsync();
 
     private void DeviceList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {

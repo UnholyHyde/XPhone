@@ -44,6 +44,7 @@ public sealed class MainViewModel : Observable, IDisposable
     private readonly DispatcherTimer _saveTimer;
     private readonly DispatcherTimer _restartTimer;
     private readonly DispatcherTimer _audioTimer;
+    private readonly DispatcherTimer _compatTimer;
     private readonly HashSet<string> _adjustedAudioSessions = new();
     private bool _suppressAuto;          // пользователь сам нажал «Отключить»
     private bool _windowShown;
@@ -52,6 +53,7 @@ public sealed class MainViewModel : Observable, IDisposable
     private DateTime _lastAudio = DateTime.MinValue;
     private DateTime _connectedAt;
     private bool _loadingProfile;
+    private int? _shownFps;
 
     public ObservableCollection<DeviceItem> Devices { get; } = new();
 
@@ -72,7 +74,16 @@ public sealed class MainViewModel : Observable, IDisposable
         _restartTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _restartTimer.Tick += async (_, _) => { _restartTimer.Stop(); await RestartAsync(); };
         _audioTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
-        _audioTimer.Tick += (_, _) => PollAudio();
+        _audioTimer.Tick += (_, _) =>
+        {
+            PollAudio();
+            // Счётчик FPS замолчал (например, трансляция зависла) — убрать устаревшую цифру.
+            if (_shownFps != null && Session?.RealFps == null) Raise(nameof(StatusDetail), nameof(LiveFps), nameof(LiveTarget), nameof(LiveDetail));
+        };
+
+        // Разрешение экрана поменялось (или только подключились) — проверить, не осталась ли игра «в окошке».
+        _compatTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+        _compatTimer.Tick += async (_, _) => { _compatTimer.Stop(); await CheckSizeCompatAsync(); };
 
         // Связь с приложением XPhone на телефоне: оно может само начать и остановить трансляцию.
         Link = new Sync.PhoneLink(Adb) { StateFor = StateLine };
@@ -253,15 +264,43 @@ public sealed class MainViewModel : Observable, IDisposable
             {
                 var d = Session.Device;
                 var p = Settings.ProfileFor(d.HardwareSerial);
-                return $"{d.DisplayName} · {d.TransportText} · {ScrcpyArgs.Describe(d, p, Session.VideoResolution)}";
+                _shownFps = State == ConnState.Connected ? Session.RealFps : null;
+                return $"{d.DisplayName} · {d.TransportText} · {ScrcpyArgs.Describe(d, p, Session.VideoResolution, _shownFps)}";
             }
             if (NoDevices) return "Подключите телефон кабелем или по Wi-Fi";
             return Selected is { IsReady: true } ? "Нажмите «Подключить»" : "Телефон не готов";
         }
     }
 
+    // ── Плашка «сейчас» во время трансляции ──
+
+    /// <summary>Сколько кадров реально приходит: «58» или «…», пока scrcpy не прислал цифру.</summary>
+    public string LiveFps
+    {
+        get
+        {
+            _shownFps = State == ConnState.Connected ? Session?.RealFps : null;
+            return _shownFps?.ToString() ?? "…";
+        }
+    }
+
+    public string LiveTarget => Session is { } s ? $"FPS · цель {Settings.ProfileFor(s.Device.HardwareSerial).Fps}" : "FPS";
+
+    /// <summary>«H.265 · 1440 × 3120 · 40 Мбит/с».</summary>
+    public string LiveDetail
+    {
+        get
+        {
+            if (Session is not { } s) return "";
+            var d = s.Device;
+            var p = Settings.ProfileFor(d.HardwareSerial);
+            var size = s.VideoResolution ?? (p.Quality == QualityMode.Phone ? "как на телефоне" : $"{ScrcpyArgs.EffectiveLines(d, p)}p");
+            return $"{(p.Codec == VideoCodec.H265 ? "H.265" : "H.264")} · {size} · {ScrcpyArgs.BitrateMbps(d, p)} Мбит/с · {d.TransportText}";
+        }
+    }
+
     private void RaiseState() => Raise(nameof(IsConnected), nameof(IsConnecting), nameof(IsIdle), nameof(CanConnect),
-        nameof(CanDisconnect), nameof(ConnectText), nameof(ConnectIcon), nameof(StatusTitle), nameof(StatusDetail),
+        nameof(CanDisconnect), nameof(ConnectText), nameof(ConnectIcon), nameof(StatusTitle), nameof(StatusDetail), nameof(LiveFps), nameof(LiveTarget), nameof(LiveDetail),
         nameof(SelectedIsSession), nameof(AudioLive), nameof(ShowAudioLive), nameof(CanRunSpeed), nameof(SpeedText), nameof(HasSpeedText));
 
     /// <summary>Кнопка «Подключить».</summary>
@@ -293,7 +332,13 @@ public sealed class MainViewModel : Observable, IDisposable
         s.WindowShown += x => _ui.BeginInvoke(() => OnWindowShown(x));
         s.VideoResolutionChanged += x => _ui.BeginInvoke(() =>
         {
-            if (x == Session) Raise(nameof(StatusDetail));
+            if (x != Session) return;
+            Raise(nameof(StatusDetail), nameof(LiveFps), nameof(LiveTarget), nameof(LiveDetail));
+            if (_windowShown) { _compatTimer.Stop(); _compatTimer.Start(); }
+        });
+        s.RealFpsChanged += x => _ui.BeginInvoke(() =>
+        {
+            if (x == Session && x.RealFps != _shownFps) Raise(nameof(StatusDetail), nameof(LiveFps), nameof(LiveTarget), nameof(LiveDetail));
         });
         s.Exited += x => _ui.BeginInvoke(() => OnExited(x));
         s.LogLine += (x, line) =>
@@ -343,6 +388,7 @@ public sealed class MainViewModel : Observable, IDisposable
             {
                 _streamWindow = window;
                 window.SetBackdrop(Settings.StreamBackdrop);
+                window.SetWindowMode(Settings.StreamKeepAspect, Settings.StreamLockSize);
                 s.SetHostWindow(new System.Windows.Interop.WindowInteropHelper(window).Handle);
                 window.Closing += (_, _) =>
                 {
@@ -372,6 +418,55 @@ public sealed class MainViewModel : Observable, IDisposable
         _audioTimer.Start();
         PollAudio();
         RaiseState();
+        _compatTimer.Stop();
+        _compatTimer.Start();
+    }
+
+    // ── Игра «в окошке» после смены разрешения ─────────────────────────
+
+    private string? _compatPackage;
+
+    private async Task CheckSizeCompatAsync()
+    {
+        var s = Session;
+        if (s == null || State != ConnState.Connected) return;
+        var pkg = await Adb.SizeCompatAppAsync(s.Device);
+        if (s != Session) return;
+        if (pkg == null)
+        {
+            if (_compatPackage != null && BannerTitle == CompatTitle) HideBanner();
+            _compatPackage = null;
+            return;
+        }
+        _compatPackage = pkg;
+        ShowBanner(new HumanMessage(CompatTitle,
+            "Разрешение экрана поменяли, пока игра была открыта, — Android оставил её в старом размере посередине, " +
+            "вокруг чёрные поля. Так и на самом телефоне. Перезапустите игру, и она займёт весь экран. " +
+            "Не нажимайте во время матча.", false), "Приложение в режиме совместимости: " + pkg,
+            ("Перезапустить игру", RestartCompatAppAsync));
+    }
+
+    private const string CompatTitle = "Игра осталась в старом разрешении";
+
+    private async Task RestartCompatAppAsync()
+    {
+        var s = Session;
+        var pkg = _compatPackage;
+        if (s == null || pkg == null) return;
+        BannerActionBusy = true;
+        bool ok = await Adb.RestartAppAsync(s.Device, pkg);
+        BannerActionBusy = false;
+        if (!ok)
+        {
+            ShowBanner(new HumanMessage("Не получилось перезапустить игру",
+                "Закройте игру на телефоне (смахните из недавних) и откройте снова."), null);
+            return;
+        }
+        _compatPackage = null;
+        HideBanner();
+        // Игра стартует не сразу — проверим ещё раз.
+        await Task.Delay(8000);
+        await CheckSizeCompatAsync();
     }
 
     private void OnExited(ScrcpySession s)
@@ -389,6 +484,19 @@ public sealed class MainViewModel : Observable, IDisposable
         {
             _suppressAuto = true;
             HideBanner();
+            return;
+        }
+
+        // H.265 не завёлся на этом телефоне — сами переходим на H.264 и подключаемся снова.
+        var profile = Settings.ProfileFor(s.Device.HardwareSerial);
+        if (!_windowShown && profile.Codec == VideoCodec.H265 && ScrcpyArgs.CodecFailed(s.Log))
+        {
+            profile.Codec = VideoCodec.H264;
+            SaveSoon();
+            RaiseProfile();
+            StartSession(s.Device, null);
+            ShowBanner(new HumanMessage("Телефон не поддерживает H.265",
+                "Включили H.264 и подключаемся заново. Картинка будет чуть менее чёткой при том же битрейте.", false), s.Log);
             return;
         }
 
@@ -447,6 +555,32 @@ public sealed class MainViewModel : Observable, IDisposable
         var window = _streamWindow;
         _streamWindow = null;
         window?.Close();
+    }
+
+    public bool KeepAspect
+    {
+        get => Settings.StreamKeepAspect;
+        set
+        {
+            if (Settings.StreamKeepAspect == value) return;
+            Settings.StreamKeepAspect = value;
+            Raise(nameof(KeepAspect));
+            SaveSoon();
+            _streamWindow?.SetWindowMode(Settings.StreamKeepAspect, Settings.StreamLockSize);
+        }
+    }
+
+    public bool LockSize
+    {
+        get => Settings.StreamLockSize;
+        set
+        {
+            if (Settings.StreamLockSize == value) return;
+            Settings.StreamLockSize = value;
+            Raise(nameof(LockSize));
+            SaveSoon();
+            _streamWindow?.SetWindowMode(Settings.StreamKeepAspect, Settings.StreamLockSize);
+        }
     }
 
     public string BackdropName => string.IsNullOrEmpty(Settings.StreamBackdrop)
@@ -509,8 +643,23 @@ public sealed class MainViewModel : Observable, IDisposable
     public bool BannerIsError { get => _bannerIsError; private set => Set(ref _bannerIsError, value); }
     public bool ShowDetails { get => _showDetails; set => Set(ref _showDetails, value); }
 
-    public void ShowBanner(HumanMessage m, string? log)
+    private Func<Task>? _bannerAction;
+    private string _bannerActionText = "";
+    private bool _bannerActionBusy;
+    public string BannerActionText { get => _bannerActionText; private set { Set(ref _bannerActionText, value); Raise(nameof(HasBannerAction)); } }
+    public bool HasBannerAction => _bannerActionText.Length > 0;
+    public bool BannerActionBusy { get => _bannerActionBusy; private set { Set(ref _bannerActionBusy, value); Raise(nameof(CanRunBannerAction)); } }
+    public bool CanRunBannerAction => !_bannerActionBusy;
+
+    public async Task RunBannerActionAsync()
     {
+        if (_bannerAction is { } a && !BannerActionBusy) await a();
+    }
+
+    public void ShowBanner(HumanMessage m, string? log, (string Text, Func<Task> Run)? action = null)
+    {
+        _bannerAction = action?.Run;
+        BannerActionText = action?.Text ?? "";
         BannerTitle = m.Title;
         BannerHint = m.Hint;
         BannerIsError = m.IsError;
@@ -538,8 +687,8 @@ public sealed class MainViewModel : Observable, IDisposable
     {
         _loadingProfile = true;
         Raise(nameof(Quality), nameof(CustomLines), nameof(IsCustom), nameof(Fps), nameof(Bitrate), nameof(BitrateText),
-            nameof(LowLatency), nameof(Audio), nameof(AudioNote), nameof(TurnScreenOff), nameof(StayAwake), nameof(Borderless),
-            nameof(AlwaysOnTop), nameof(WindowTitle), nameof(ProfileOwner), nameof(StatusDetail),
+            nameof(LowLatency), nameof(Codec), nameof(Audio), nameof(AudioNote), nameof(TurnScreenOff), nameof(StayAwake), nameof(Borderless),
+            nameof(AlwaysOnTop), nameof(MouseControl), nameof(WindowTitle), nameof(ProfileOwner), nameof(StatusDetail), nameof(LiveFps), nameof(LiveTarget), nameof(LiveDetail),
             nameof(QualityLimitNote), nameof(HasQualityLimitNote));
         _loadingProfile = false;
     }
@@ -549,7 +698,7 @@ public sealed class MainViewModel : Observable, IDisposable
     {
         if (_loadingProfile) return;
         Raise(also);
-        Raise(nameof(StatusDetail), nameof(BitrateText), nameof(QualityLimitNote), nameof(HasQualityLimitNote));
+        Raise(nameof(StatusDetail), nameof(LiveFps), nameof(LiveTarget), nameof(LiveDetail), nameof(BitrateText), nameof(QualityLimitNote), nameof(HasQualityLimitNote));
         RaiseSpeed();
         SaveSoon();
         if (needsRestart && Session != null && Selected != null &&
@@ -601,7 +750,7 @@ public sealed class MainViewModel : Observable, IDisposable
         set { if (Profile.Fps == value) return; Profile.Fps = value; Changed(true, nameof(Fps)); }
     }
 
-    /// <summary>Ползунок: 0 — авто, дальше 2…40 Мбит/с.</summary>
+    /// <summary>Ползунок: 0 — авто, дальше 2…100 Мбит/с.</summary>
     public double Bitrate
     {
         get => Profile.BitrateMbps;
@@ -613,6 +762,12 @@ public sealed class MainViewModel : Observable, IDisposable
             Profile.BitrateMbps = v;
             Changed(true, nameof(Bitrate));
         }
+    }
+
+    public VideoCodec Codec
+    {
+        get => Profile.Codec;
+        set { if (Profile.Codec == value) return; Profile.Codec = value; Changed(true, nameof(Codec)); }
     }
 
     // ── Проверка Wi-Fi ──────────────────────────────────────────────────
@@ -751,6 +906,12 @@ public sealed class MainViewModel : Observable, IDisposable
     {
         get => Profile.AlwaysOnTop;
         set { if (Profile.AlwaysOnTop == value) return; Profile.AlwaysOnTop = value; Changed(true, nameof(AlwaysOnTop)); }
+    }
+
+    public bool MouseControl
+    {
+        get => Profile.MouseControl;
+        set { if (Profile.MouseControl == value) return; Profile.MouseControl = value; Changed(true, nameof(MouseControl)); }
     }
 
     public string WindowTitle

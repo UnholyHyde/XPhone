@@ -68,7 +68,10 @@
 
             <!-- ── Левая колонка: телефоны и подключение ── -->
             <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
-                <DockPanel Margin="20,18,20,18">
+                <!-- Невысокое окно: колонка прокручивается, а не обрезает сообщение и кнопки -->
+                <ScrollViewer x:Name="LeftScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <Border Padding="20,18,20,18" MinHeight="{Binding ViewportHeight, ElementName=LeftScroll}">
+                <DockPanel>
 
                     <!-- Запомнить / автоподключение — внизу -->
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
@@ -131,9 +134,55 @@
                             </Button>
                         </Grid>
 
+                        <!-- Плашка «сейчас»: реальный FPS, кодек, качество (только во время трансляции) -->
+                        <Border Style="{StaticResource CardBox}" Padding="14,12" Margin="0,10,0,0"
+                                Visibility="{Binding IsConnected, Converter={StaticResource Vis}}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                                ToolTip="Кодек видео. Смена перезапустит картинку на 1–2 секунды.">
+                                        <RadioButton Style="{StaticResource Seg}" Content="H.265" GroupName="codecLive"
+                                                     IsChecked="{Binding Codec, Converter={StaticResource Eq}, ConverterParameter=H265}" />
+                                        <RadioButton Style="{StaticResource Seg}" Content="H.264" GroupName="codecLive"
+                                                     IsChecked="{Binding Codec, Converter={StaticResource Eq}, ConverterParameter=H264}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom"
+                                                ToolTip="Сколько кадров в секунду приходит на самом деле. В меню и на паузе меньше — это нормально.">
+                                        <TextBlock Text="{Binding LiveFps}" FontSize="26" FontWeight="Bold" Foreground="{StaticResource Text}" />
+                                        <TextBlock Text="{Binding LiveTarget}" Style="{StaticResource Note}" Margin="8,0,0,5" VerticalAlignment="Bottom" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock Text="{Binding LiveDetail}" Style="{StaticResource Note}" Margin="0,4,0,0" />
+                                <WrapPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                    <ToggleButton Style="{StaticResource Seg}" IsChecked="{Binding KeepAspect}"
+                                                  ToolTip="Окно тянется только в пропорциях картинки — без серых полос фона">
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:Icon Kind="ratio" Size="14" Margin="0,0,6,0" />
+                                            <TextBlock Text="Пропорции" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                    <ToggleButton Style="{StaticResource Seg}" IsChecked="{Binding LockSize}"
+                                                  ToolTip="Закрепить размер окна: растянуть нельзя, после перезапуска размер тот же">
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:Icon Kind="lock" Size="14" Margin="0,0,6,0" />
+                                            <TextBlock Text="Закрепить размер" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                    <ToggleButton Style="{StaticResource Seg}" IsChecked="{Binding MouseControl}" Margin="0,6,6,0"
+                                                  ToolTip="Нажатия мышью в окне уходят на телефон. Выключите, чтобы окно только показывало картинку и не мешало пальцам">
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:Icon Kind="mouse-pointer" Size="14" Margin="0,0,6,0" />
+                                            <TextBlock Text="Мышь управляет телефоном" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Строка состояния -->
                         <StackPanel Margin="2,10,0,0">
-                            <TextBlock Text="{Binding StatusDetail}" Style="{StaticResource Note}" />
+                            <TextBlock Text="{Binding StatusDetail}" Style="{StaticResource Note}"
+                                       Visibility="{Binding IsConnected, Converter={StaticResource NotVis}}" />
                             <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding ShowAudioLive, Converter={StaticResource Vis}}">
                                 <ui:Icon Size="15" Margin="0,0,6,0" Foreground="{StaticResource Silver}">
                                     <ui:Icon.Style>
@@ -165,7 +214,7 @@
                         </StackPanel>
 
                         <!-- Сообщение об ошибке / подсказка -->
-                        <Border Margin="0,12,0,0" CornerRadius="12" BorderThickness="1" Padding="12"
+                        <Border x:Name="Banner" Margin="0,12,0,0" CornerRadius="12" BorderThickness="1" Padding="12"
                                 Visibility="{Binding BannerVisible, Converter={StaticResource Vis}}">
                             <Border.Style>
                                 <Style TargetType="Border">
@@ -199,6 +248,10 @@
                                 <StackPanel Grid.Column="1">
                                     <TextBlock Text="{Binding BannerTitle}" FontWeight="Bold" FontSize="13" TextWrapping="Wrap" />
                                     <TextBlock Text="{Binding BannerHint}" Style="{StaticResource Note}" Foreground="#B4B7C0" Margin="0,4,0,0" />
+                                    <Button Style="{StaticResource BtnSm}" Margin="0,10,0,0" HorizontalAlignment="Left" Click="BannerAction_Click"
+                                            Content="{Binding BannerActionText}" AutomationProperties.Name="{Binding BannerActionText}"
+                                            IsEnabled="{Binding CanRunBannerAction}"
+                                            Visibility="{Binding HasBannerAction, Converter={StaticResource Vis}}" />
                                     <Button Style="{StaticResource BtnLink}" Margin="0,8,0,0" HorizontalAlignment="Left" Click="Details_Click" AutomationProperties.Name="Подробности"
                                             Visibility="{Binding HasLog, Converter={StaticResource Vis}}">
                                         <StackPanel Orientation="Horizontal">
@@ -263,6 +316,8 @@
                         </Border>
                     </Grid>
                 </DockPanel>
+                </Border>
+                </ScrollViewer>
             </Border>
 
             <!-- ── Правая колонка: настройки ── -->
@@ -312,16 +367,28 @@
                         <RadioButton Style="{StaticResource Seg}" Content="90" GroupName="fps" IsChecked="{Binding Fps, Converter={StaticResource Eq}, ConverterParameter=90}" />
                         <RadioButton Style="{StaticResource Seg}" Content="120" GroupName="fps" IsChecked="{Binding Fps, Converter={StaticResource Eq}, ConverterParameter=120}" />
                     </StackPanel>
+                    <TextBlock Style="{StaticResource Note}" Margin="0,-10,0,16"
+                               Text="Во время трансляции в строке состояния видно, сколько кадров приходит на самом деле. Если картинка не меняется (меню, пауза), кадров меньше — это нормально." />
+
+                    <TextBlock Text="Кодек" Style="{StaticResource Label}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <RadioButton Style="{StaticResource Seg}" Content="H.265" GroupName="codec"
+                                     IsChecked="{Binding Codec, Converter={StaticResource Eq}, ConverterParameter=H265}" />
+                        <RadioButton Style="{StaticResource Seg}" Content="H.264" GroupName="codec"
+                                     IsChecked="{Binding Codec, Converter={StaticResource Eq}, ConverterParameter=H264}" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Note}" Margin="0,0,0,16"
+                               Text="H.265 — чётче при том же битрейте. H.264 — для старых телефонов. Если телефон не умеет H.265, XPhone сам переключится на H.264." />
 
                     <DockPanel Margin="0,0,0,2">
                         <TextBlock Text="Битрейт" Style="{StaticResource Label}" />
                         <TextBlock Text="{Binding BitrateText}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Text}"
                                    HorizontalAlignment="Right" />
                     </DockPanel>
-                    <Slider Style="{StaticResource Range}" Minimum="0" Maximum="40" SmallChange="1" LargeChange="4"
+                    <Slider Style="{StaticResource Range}" Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
                             IsSnapToTickEnabled="True" TickFrequency="1" Value="{Binding Bitrate, Delay=250}" />
                     <TextBlock Style="{StaticResource Note}" Margin="0,2,0,16"
-                               Text="Влево до упора — «Авто». Больше — чётче картинка, но нужен хороший кабель или Wi-Fi." />
+                               Text="Влево до упора — «Авто». Больше — чётче картинка, но нужен хороший кабель или Wi-Fi. Выше 40 Мбит/с — для USB 3 или Wi-Fi 6 рядом с роутером: иначе будут рывки и задержка." />
 
                     <!-- Проверка Wi-Fi: только для телефона по Wi-Fi -->
                     <Border Style="{StaticResource CardBox}" Margin="0,-4,0,16" Visibility="{Binding ShowWifiTest, Converter={StaticResource Vis}}">
@@ -372,6 +439,11 @@
                     <CheckBox Style="{StaticResource Check}" IsChecked="{Binding StayAwake}" Content="Не давать телефону засыпать" />
                     <CheckBox Style="{StaticResource Check}" IsChecked="{Binding Borderless}" Content="Окно без рамки (удобно для OBS)" />
                     <CheckBox Style="{StaticResource Check}" IsChecked="{Binding AlwaysOnTop}" Content="Окно поверх всех" />
+                    <CheckBox Style="{StaticResource Check}" IsChecked="{Binding KeepAspect}" Content="Окно в пропорциях картинки (без серых полос)" />
+                    <CheckBox Style="{StaticResource Check}" IsChecked="{Binding LockSize}" Content="Закрепить размер окна трансляции" />
+                    <CheckBox Style="{StaticResource Check}" IsChecked="{Binding MouseControl}" Content="Управлять телефоном мышью из окна трансляции" />
+                    <TextBlock Style="{StaticResource Note}" Margin="28,-4,0,12"
+                               Text="Курсор над окном без нажатия на телефон не передаётся и касания пальцев не сбрасывает. Выключите совсем, если окно нужно только для показа." />
                     <TextBlock Text="Фон вокруг экрана телефона" Style="{StaticResource Label}" Margin="0,6,0,6" />
                     <WrapPanel>
                         <Button Style="{StaticResource BtnSm}" Content="Выбрать фон" Click="ChooseBackdrop_Click" Margin="0,0,8,0" />

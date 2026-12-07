@@ -23,7 +23,7 @@
 - Java, `ru.xphone.booster`, minSdk 26, target 36. Зависимости — только Shizuku API. UI собирается кодом (`Ui.java`), стиль как у ПК-версии.
 - Инструменты сборки вне репозитория: `%LOCALAPPDATA%\XPhone-build` (jdk, android-sdk, gradle). `JAVA_HOME` → `...\XPhone-build\jdk`.
 - Ключ подписи: `Документы\XPhone-signing-key\xphone-release.jks` (не в git!). Пароли — `%USERPROFILE%\.gradle\gradle.properties`. Не печатать их в вывод.
-- Проверено на S25 Ultra: `cmd display set-user-preferred-display-mode` не работает (SecurityException) — разрешение только через настройки. `cmd notification set_dnd none` глушит и игру — используем `priority`.
+- Проверено на S25 Ultra: `cmd display set-user-preferred-display-mode` не работает (SecurityException), но прямой вызов `IDisplayManager.setUserPreferredDisplayMode(0, mode, true)` из Shizuku-службы меняет настоящий режим экрана (`DisplayModeSwitch.java`). `wm size` для разрешения не использовать: Android 17 сжимает неизменяемые игры в окошко. `cmd notification set_dnd none` глушит и игру — используем `priority`.
 - После переустановки с другой подписью Shizuku-разрешение выдаётся заново (только руками пользователя).
 - Две темы (`Ui.java`: «Графит» и «Стекло»), цвета — поля `Ui`, `Ui.load()` перед построением экрана/панели.
 - В панели показывать только доступное: нет функции на телефоне или нет прав — плитки нет (+ строка «Ещё N — с Shizuku»).

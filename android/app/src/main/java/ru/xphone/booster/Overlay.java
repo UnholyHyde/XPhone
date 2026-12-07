@@ -938,15 +938,24 @@ public final class Overlay {
     }
     private View buildResolutions() {
         LinearLayout body=new LinearLayout(ctx);body.setOrientation(LinearLayout.VERTICAL);
-        body.addView(Ui.hint(ctx,"Размеры, которые сообщает дисплей телефона. Через Shizuku меняется разрешение отрисовки и масштаб интерфейса; физический режим матрицы не переключается.",12,Ui.MUTED,500));
+        body.addView(Ui.hint(ctx,"Меняет разрешение экрана телефона — как в настройках (Дисплей → Разрешение экрана). Открытую игру после смены перезапустите — иначе она останется в старом размере.",12,Ui.MUTED,500));
         if(!Shell.ready(ctx)){body.addView(Ui.text(ctx,"Для выбора нужен Shizuku",13,Ui.TEXT,600));return body;}
         List<int[]> modes=DisplayResolution.modes(ctx);
         if(modes.isEmpty())body.addView(Ui.text(ctx,"Телефон не сообщил доступные размеры",13,Ui.MUTED,500));
-        for(int[] mode:modes){TextView button=Ui.button(ctx,mode[0]+" × "+mode[1],false);
+        int[] now=currentResolution();
+        if(now!=null)body.addView(Ui.text(ctx,"Сейчас: "+now[0]+" × "+now[1],13,Ui.TEXT,600),Ui.lpMargins(ctx,-1,-2,0,10,0,0));
+        for(int[] mode:modes){boolean current=now!=null&&now[0]==mode[0]&&now[1]==mode[1];
+            TextView button=Ui.button(ctx,(current?"✓  ":"")+mode[0]+" × "+mode[1],current);
             button.setOnClickListener(v->{closePopup();Shell.background(()->{String message=DisplayResolution.select(ctx,mode[0],mode[1]);Shell.onMain(()->{requestDisplayReflow();toast(message,R.drawable.ic_monitor);});});});
             body.addView(button,Ui.lpMargins(ctx,-1,-2,0,8,0,0));}
-        TextView reset=Ui.button(ctx,"Вернуть исходное",false);reset.setOnClickListener(v->{closePopup();Shell.background(()->{boolean ok=DisplayResolution.restore(ctx);Shell.onMain(()->{requestDisplayReflow();toast(ok?"Исходное разрешение возвращено":"Не удалось вернуть исходное разрешение",R.drawable.ic_monitor);});});});body.addView(reset,Ui.lpMargins(ctx,-1,-2,0,8,0,0));return body;
+        if(DisplayResolution.hasChanges(ctx)){
+            TextView reset=Ui.button(ctx,"Убрать растяжение экрана",false);reset.setOnClickListener(v->{closePopup();Shell.background(()->{boolean ok=DisplayResolution.restore(ctx);Shell.onMain(()->{requestDisplayReflow();toast(ok?"Растяжение убрано":"Не удалось убрать растяжение",R.drawable.ic_monitor);});});});body.addView(reset,Ui.lpMargins(ctx,-1,-2,0,8,0,0));
+        }
+        return body;
     }
+
+    /** Текущий режим экрана: {короткая, длинная} сторона. */
+    private int[] currentResolution(){return DisplayResolution.activeMode(ctx);}
 
     private static String plural(int n) {
         int m10 = n % 10, m100 = n % 100;

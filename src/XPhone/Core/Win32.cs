@@ -41,6 +41,31 @@ public static class Win32
         return rect;
     }
 
+    /// <summary>Сколько добавляют рамка и заголовок к картинке окна (в пикселях).</summary>
+    internal static bool FrameExtra(IntPtr hwnd, out int dx, out int dy)
+    {
+        dx = dy = 0;
+        if (!GetWindowRect(hwnd, out var w) || !GetClientRect(hwnd, out var c)) return false;
+        dx = w.Width - c.Width;
+        dy = w.Height - c.Height;
+        return true;
+    }
+
+    internal static bool IsMaximized(IntPtr hwnd) => IsZoomed(hwnd);
+
+    /// <summary>Рабочая область монитора, на котором окно (без панели задач).</summary>
+    internal static RECT? WorkArea(IntPtr hwnd)
+    {
+        var info = new MONITORINFO { Size = (uint)Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfoW(MonitorFromWindow(hwnd, 2), ref info) ? info.Work : null;
+    }
+
+    internal static void ResizeWindow(IntPtr hwnd, int width, int height)
+    {
+        const uint SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     internal static bool RestoreWindowRect(IntPtr hwnd, RECT rect)
     {
         const uint SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_ASYNCWINDOWPOS = 0x4000;
@@ -95,15 +120,26 @@ public static class Win32
         return false;
     }
 
-    internal static void FitVideoHost(IntPtr host, IntPtr video)
+    /// <summary>
+    /// Растянуть окно картинки на окно-хозяина. coverAspect &gt; 0 — сделать его чуть больше
+    /// (в пропорциях картинки) и отцентровать: лишнее обрезает хозяин, полос нет.
+    /// </summary>
+    internal static void FitVideoHost(IntPtr host, IntPtr video, double coverAspect = 0)
     {
         if (!GetClientRect(host, out var target) || target.Width <= 0 || target.Height <= 0 ||
             !GetWindowRect(video, out var actual)) return;
+        int w = target.Width, h = target.Height;
+        if (coverAspect > 0)
+        {
+            w = Math.Max(w, (int)Math.Ceiling(target.Height * coverAspect));
+            h = Math.Max(h, (int)Math.Ceiling(target.Width / coverAspect));
+        }
+        int x = (target.Width - w) / 2, y = (target.Height - h) / 2;
         var origin = new POINT();
         if (!ClientToScreen(host, ref origin)) return;
-        if (actual.Left == origin.X && actual.Top == origin.Y &&
-            actual.Width == target.Width && actual.Height == target.Height) return;
-        SetWindowPos(video, IntPtr.Zero, 0, 0, target.Width, target.Height, 0x4034);
+        if (actual.Left == origin.X + x && actual.Top == origin.Y + y &&
+            actual.Width == w && actual.Height == h) return;
+        SetWindowPos(video, IntPtr.Zero, x, y, w, h, 0x4034);
     }
 
     /// <summary>Где на экране сама картинка окна (без рамки и заголовка), в пикселях.</summary>

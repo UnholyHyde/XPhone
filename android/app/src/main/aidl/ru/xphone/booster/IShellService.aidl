@@ -23,4 +23,5 @@ interface IShellService {
     boolean privacyAvailable() = 14;
     String streamPrivacy(boolean active,int userId,boolean lockShade) = 15;
     String resumeGame(String component,int userId) = 16;
+    String setDisplayMode(int width,int height) = 17;
 }

@@ -45,8 +45,72 @@ public sealed class ScrcpySession
 
     public string Log { get { lock (_log) return _log.ToString(); } }
 
+    private int _realFps = -1;
+    private long _realFpsAt;
+    /// <summary>Сколько кадров в секунду реально приходит (null — ещё не знаем или давно нет данных).</summary>
+    internal int? RealFps =>
+        Volatile.Read(ref _realFps) is >= 0 and var f && Environment.TickCount64 - Volatile.Read(ref _realFpsAt) < 3000 ? f : null;
+    internal event Action<ScrcpySession>? RealFpsChanged;
+
+    /// <summary>Строка счётчика scrcpy: «INFO: 58 fps» или «INFO: 58 fps (+2 frames skipped)».</summary>
+    private bool TryReadFps(string line)
+    {
+        const string prefix = "INFO: ";
+        if (!line.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var rest = line.AsSpan(prefix.Length);
+        int space = rest.IndexOf(' ');
+        if (space <= 0 || !rest[(space + 1)..].StartsWith("fps", StringComparison.Ordinal) ||
+            !int.TryParse(rest[..space], out var fps)) return false;
+        Volatile.Write(ref _realFpsAt, Environment.TickCount64);
+        Volatile.Write(ref _realFps, fps);
+        RealFpsChanged?.Invoke(this);
+        return true;
+    }
+
+    /// <summary>
+    /// Настоящие пропорции картинки. Аппаратный декодер (D3D11VA) сообщает размер, выровненный
+    /// до 16 точек (1568×720 вместо 1560×720), — тогда берём пропорции экрана телефона,
+    /// если они в это выравнивание укладываются. Иначе по бокам окна остаются серые полоски.
+    /// </summary>
+    private double TrueAspect(int width, int height)
+    {
+        double raw = (double)width / height;
+        if (ExpectedSize(width, height) is { } s) return (double)s.W / s.H;
+        // Разрешение телефона сменили во время трансляции — размер уже другой, но форма экрана та же.
+        if (Device.ScreenShort <= 0 || Device.ScreenLong <= 0) return raw;
+        double screen = (double)Device.ScreenLong / Device.ScreenShort;
+        if (width < height) screen = 1 / screen;
+        double padH = height - width / screen, padW = width - height * screen;
+        if ((padH > -1 && padH < 128) || (padW > -1 && padW < 128)) return screen;
+        return raw;
+    }
+
+    /// <summary>
+    /// Какой кадр на самом деле шлёт телефон: экран, уменьшенный по --max-size (стороны кратны 8,
+    /// как делает scrcpy). Аппаратный декодер выравнивает текстуру до 16…128 точек
+    /// (H.265: 2336×1080 → 2432×1152), поэтому его размеру верить нельзя.
+    /// </summary>
+    private (int W, int H)? ExpectedSize(int width, int height)
+    {
+        if (Device.ScreenShort <= 0 || Device.ScreenLong <= 0) return null;
+        // Как в scrcpy-server (ScreenInfo.computeVideoSize).
+        int longSide = Device.ScreenLong & ~7, shortSide = Device.ScreenShort & ~7;
+        var arg = Args.FirstOrDefault(a => a.StartsWith("--max-size=", StringComparison.Ordinal));
+        if (arg != null && int.TryParse(arg.AsSpan(11), out var max) && max > 0 && max < longSide)
+        {
+            shortSide = (shortSide * max / longSide + 4) & ~7;
+            longSide = max;
+        }
+        (int w, int h) = width >= height ? (longSide, shortSide) : (shortSide, longSide);
+        const int align = 128;
+        if (w <= width && h <= height && width - w < align && height - h < align) return (w, h);
+        return null;
+    }
+
     private void Append(string line)
     {
+        // Счётчик FPS пишет раз в секунду — в журнал его не кладём, чтобы не засорять «Подробности».
+        if (TryReadFps(line)) return;
         bool resolutionChanged = false;
         lock (_log)
         {
@@ -60,7 +124,10 @@ public sealed class ScrcpySession
                 if (split > 0 && int.TryParse(size.AsSpan(0, split), out var width) &&
                     int.TryParse(size.AsSpan(split + 1), out var height) && width > 0 && height > 0)
                 {
-                    Volatile.Write(ref _videoAspect, (double)width / height);
+                    double aspect = TrueAspect(width, height);
+                    Volatile.Write(ref _videoAspect, aspect);
+                    // Показываем настоящий размер, а не выровненный декодером.
+                    if (ExpectedSize(width, height) is { } real) (width, height) = real;
                     var resolution = $"{width} × {height}";
                     if (_textureSize != resolution)
                     {

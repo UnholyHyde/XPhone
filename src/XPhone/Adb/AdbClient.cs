@@ -227,6 +227,73 @@ public sealed class AdbClient
         catch { }
     }
 
+    // ── Игра в «режиме совместимости» ───────────────────────────────────
+
+    /// <summary>
+    /// Приложение на экране, которое Android оставил в старом размере (letterbox SIZE_COMPAT_MODE):
+    /// так бывает, если сменить разрешение экрана, пока игра запущена. Возвращает пакет или null.
+    /// </summary>
+    public async Task<string?> SizeCompatAppAsync(PhoneDevice d)
+    {
+        ProcessResult r;
+        try { r = await RunAsync(10000, "-s", d.Serial, "shell", "dumpsys activity activities"); }
+        catch { return null; }
+        if (!r.Ok) return null;
+        return ParseSizeCompatApp(r.Output);
+    }
+
+    /// <summary>Разбор «dumpsys activity activities»: блок верхнего (RESUMED) окна идёт сразу за строкой topResumedActivity.</summary>
+    public static string? ParseSizeCompatApp(string dump)
+    {
+        int top = dump.IndexOf("topResumedActivity=ActivityRecord{", StringComparison.Ordinal);
+        if (top < 0) return null;
+        int lineEnd = dump.IndexOf('\n', top);
+        if (lineEnd < 0) return null;
+        // «ActivityRecord{234841480 u0 com.mobile.legends/com.x.Activity t14452}»
+        var parts = dump[top..lineEnd].Split(' ');
+        var pkg = parts.Length > 2 ? parts[2].Split('/')[0] : null;
+        if (string.IsNullOrEmpty(pkg) || !System.Text.RegularExpressions.Regex.IsMatch(pkg, @"^[A-Za-z0-9_.]+$")) return null;
+        int flag = dump.IndexOf("areBoundsLetterboxed=", lineEnd, StringComparison.Ordinal);
+        if (flag < 0) return null;
+        int next = dump.IndexOf("areBoundsLetterboxed=", flag + 1, StringComparison.Ordinal);
+        var block = dump[flag..(next > 0 ? next : Math.Min(dump.Length, flag + 2000))];
+        if (!block.StartsWith("areBoundsLetterboxed=true", StringComparison.Ordinal) ||
+            !block.Contains("letterboxReason=SIZE_COMPAT_MODE", StringComparison.Ordinal)) return null;
+        // Режим совместимости бывает и без полей (игра всё равно на весь экран) — тогда трогать нечего.
+        // Поля есть, если окно игры заметно меньше окна задачи.
+        var head = dump[lineEnd..flag];
+        var task = Rect(head, "taskBounds=Rect(");
+        var own = Rect(head, " bounds=Rect(");
+        if (task is not { } t || own is not { } o) return null;
+        return o.w * o.h < t.w * t.h * 0.9 ? pkg : null;
+    }
+
+    /// <summary>«Rect(780, 360 - 2340, 1080)» → ширина и высота.</summary>
+    private static (long w, long h)? Rect(string text, string marker)
+    {
+        int i = text.LastIndexOf(marker, StringComparison.Ordinal);
+        if (i < 0) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(text[(i + marker.Length)..], @"^(-?\d+), (-?\d+) - (-?\d+), (-?\d+)\)");
+        if (!m.Success) return null;
+        long l = long.Parse(m.Groups[1].Value), t = long.Parse(m.Groups[2].Value),
+             r = long.Parse(m.Groups[3].Value), b = long.Parse(m.Groups[4].Value);
+        return r > l && b > t ? (r - l, b - t) : null;
+    }
+
+    /// <summary>Закрыть приложение и запустить заново — оно откроется уже в текущем разрешении.</summary>
+    public async Task<bool> RestartAppAsync(PhoneDevice d, string package)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(package, @"^[A-Za-z0-9_.]+$")) return false;
+        try
+        {
+            await RunAsync(10000, "-s", d.Serial, "shell", "am force-stop " + package);
+            var r = await RunAsync(15000, "-s", d.Serial, "shell",
+                "monkey -p " + package + " -c android.intent.category.LAUNCHER 1");
+            return r.Ok && !r.Output.Contains("No activities found", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
     // ── Wi-Fi ───────────────────────────────────────────────────────────
 
     /// <summary>Телефоны с включённой «Отладкой по Wi-Fi» в локальной сети (через mDNS).</summary>

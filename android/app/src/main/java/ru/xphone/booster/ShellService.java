@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 public class ShellService extends IShellService.Stub {
 
     @Override public String restartApp(String component,int user){return GameRestarter.restart(component,user);}
+    @Override public String setDisplayMode(int width,int height){return DisplayModeSwitch.set(width,height);}
     private final StreamPrivacyBridge privacy=new StreamPrivacyBridge();
     private int privacyUser;
     @Override public boolean privacyAvailable(){return privacy.available();}

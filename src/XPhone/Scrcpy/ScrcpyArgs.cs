@@ -42,6 +42,8 @@ public static class ScrcpyArgs
         if (maxSize > 0) a.Add("--max-size=" + maxSize);
         a.Add("--max-fps=" + p.Fps);
         a.Add("--video-bit-rate=" + BitrateMbps(d, p) + "M");
+        if (p.Codec == VideoCodec.H265) a.Add("--video-codec=h265");
+        a.Add("--print-fps"); // реальный FPS — в строку состояния (в журнал не пишем)
 
         // Буферы: обычный режим чуть сглаживает рывки Wi-Fi, «минимальная задержка» — без запаса.
         if (p.LowLatency)
@@ -80,6 +82,10 @@ public static class ScrcpyArgs
             if (d.IsNetwork)
                 a.Add("--screen-off-timeout=" + (24 * 3600).ToString(CultureInfo.InvariantCulture));
         }
+        // Курсор над окном без нажатия не передаём: иначе телефон получает «наведение» мышью
+        // и сбрасывает касания пальцев, которые сейчас держатся на экране.
+        if (p.MouseControl) a.Add("--no-mouse-hover");
+        else a.Add("--mouse=disabled");
         a.Add("--no-window-aspect-ratio-lock");
         if (p.Borderless) a.Add("--window-borderless");
         if (p.AlwaysOnTop) a.Add("--always-on-top");
@@ -104,9 +110,18 @@ public static class ScrcpyArgs
         p.Quality != QualityMode.Phone && d is { ScreenShort: > 0 } && d.ScreenShort < p.Lines;
 
     /// <summary>Короткое описание для строки состояния: «1080p · 60 FPS · 12 Мбит/с».</summary>
-    public static string Describe(PhoneDevice? d, PhoneProfile p, string? resolution = null)
+    public static string Describe(PhoneDevice? d, PhoneProfile p, string? resolution = null, int? realFps = null)
     {
         string quality = resolution ?? (p.Quality == QualityMode.Phone ? "Как на телефоне" : $"{EffectiveLines(d, p)}p");
-        return $"{quality} · {p.Fps} FPS · {BitrateMbps(d, p)} Мбит/с";
+        string codec = p.Codec == VideoCodec.H265 ? "H.265" : "H.264";
+        string fps = realFps is { } r ? $"{p.Fps} FPS (сейчас {r})" : $"{p.Fps} FPS";
+        return $"{quality} · {codec} · {fps} · {BitrateMbps(d, p)} Мбит/с";
     }
+
+    /// <summary>Телефон не смог запустить кодировщик выбранного кодека (журнал scrcpy до появления картинки).</summary>
+    public static bool CodecFailed(string log) =>
+        log.Contains("Could not create default video encoder", StringComparison.OrdinalIgnoreCase) ||
+        log.Contains("Could not create video encoder", StringComparison.OrdinalIgnoreCase) ||
+        log.Contains("Demuxer 'video': stream configuration error", StringComparison.OrdinalIgnoreCase) ||
+        log.Contains("MediaCodec error", StringComparison.OrdinalIgnoreCase);
 }
