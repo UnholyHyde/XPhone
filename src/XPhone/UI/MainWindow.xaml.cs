@@ -163,6 +163,9 @@ public partial class MainWindow : Window
 
     private void Support_Click(object sender, RoutedEventArgs e) => new SupportWindow { Owner = this }.ShowDialog();
 
+    private void LagAction_Click(object sender, RoutedEventArgs e) => _vm.ApplyLagAdvice();
+    private void CloseLag_Click(object sender, RoutedEventArgs e) => _vm.HideLag();
+
     private void CloseBanner_Click(object sender, RoutedEventArgs e) => _vm.HideBanner();
     private async void BannerAction_Click(object sender, RoutedEventArgs e) => await _vm.RunBannerActionAsync();
 

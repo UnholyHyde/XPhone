@@ -340,6 +340,7 @@ public sealed class MainViewModel : Observable, IDisposable
         {
             if (x == Session && x.RealFps != _shownFps) Raise(nameof(StatusDetail), nameof(LiveFps), nameof(LiveTarget), nameof(LiveDetail));
         });
+        s.FpsSecond += (x, fps, skipped) => _ui.BeginInvoke(() => OnFpsSecond(x, fps, skipped));
         s.Exited += x => _ui.BeginInvoke(() => OnExited(x));
         s.LogLine += (x, line) =>
         {
@@ -355,7 +356,9 @@ public sealed class MainViewModel : Observable, IDisposable
         _windowShown = false;
         _warnedThisSession = false;
         Watcher.Paused = true;
-        if (placeAt == null) HideBanner();
+        if (placeAt == null) { HideBanner(); _lagMuted = false; }
+        _health = null;
+        SetLag(null);
         State = ConnState.Connecting;
         var privacyReady = await Link.PreparePrivacyAsync(device.Key);
         if (Session != s || s.StopRequested) return;
@@ -417,9 +420,95 @@ public sealed class MainViewModel : Observable, IDisposable
         }
         _audioTimer.Start();
         PollAudio();
+        _health = new StreamHealth(s.Device.IsNetwork, Environment.TickCount64);
+        if (s.Device.IsNetwork) _ = WatchNetworkAsync(s);
         RaiseState();
         _compatTimer.Stop();
         _compatTimer.Start();
+    }
+
+    // ── Почему рывки ────────────────────────────────────────────────────
+
+    private StreamHealth? _health;
+    private LagAdvice? _lag;
+    private string _lagTime = "";
+    private bool _lagMuted;              // подсказку закрыли — до следующего подключения не показываем
+
+    public bool HasLag => _lag != null;
+    public string LagTitle => _lag?.Title ?? "";
+    public string LagHint => _lag is { } a ? $"{a.Hint} Замечено в {_lagTime}." : "";
+    public string LagActionText => _lag?.ActionText ?? "";
+    public bool HasLagAction => _lag?.Apply != null;
+
+    private void SetLag(LagAdvice? advice)
+    {
+        if (_lag == null && advice == null) return;
+        _lag = advice;
+        _lagTime = DateTime.Now.ToString("HH:mm");
+        Raise(nameof(HasLag), nameof(LagTitle), nameof(LagHint), nameof(LagActionText), nameof(HasLagAction));
+    }
+
+    private void OnFpsSecond(ScrcpySession s, int fps, int skipped)
+    {
+        if (s != Session || State != ConnState.Connected || _health is not { } h) return;
+        long now = Environment.TickCount64;
+        h.AddSecond(now, fps, skipped);
+        if (_lagMuted) return;
+        if (h.ShouldAskHeat(now)) _ = AskHeatAsync(s, h);
+        if (h.Find(now) is not { } cause) return;
+        // Та же причина — не мигаем, только обновляем время.
+        if (_lag?.Cause == cause && _lagTime == DateTime.Now.ToString("HH:mm")) return;
+        SetLag(StreamHealth.Advise(cause, s.Device, Settings.ProfileFor(s.Device.HardwareSerial), h.WorstPingMs));
+    }
+
+    private async Task AskHeatAsync(ScrcpySession s, StreamHealth h)
+    {
+        try
+        {
+            var r = await Adb.RunAsync(5000, "-s", s.Device.Serial, "shell", "dumpsys thermalservice");
+            var m = System.Text.RegularExpressions.Regex.Match(r.Output, @"Thermal Status:\s*(\d+)");
+            if (m.Success) h.SetHeat(Environment.TickCount64, int.Parse(m.Groups[1].Value));
+        }
+        catch { }
+    }
+
+    /// <summary>Пока идёт трансляция по сети — раз в секунду короткий запрос к телефону: видно, когда связь не успевает.</summary>
+    private async Task WatchNetworkAsync(ScrcpySession s)
+    {
+        if (WifiSpeedTest.PhoneIp(s.Device) is not { } ip || _health is not { } h) return;
+        using var ping = new System.Net.NetworkInformation.Ping();
+        while (s == Session && h == _health && !s.HasExited)
+        {
+            int? ms = null;
+            try
+            {
+                var r = await ping.SendPingAsync(ip, 500);
+                if (r.Status == System.Net.NetworkInformation.IPStatus.Success) ms = (int)r.RoundtripTime;
+            }
+            catch { }
+            h.AddPing(Environment.TickCount64, ms);
+            await Task.Delay(1000);
+        }
+    }
+
+    public void HideLag()
+    {
+        _lagMuted = true;
+        SetLag(null);
+    }
+
+    /// <summary>Кнопка в подсказке: поменять настройку и перезапустить картинку.</summary>
+    public void ApplyLagAdvice()
+    {
+        if (_lag?.Apply is not { } apply || Session is not { } s || State != ConnState.Connected) return;
+        apply(Settings.ProfileFor(s.Device.HardwareSerial));
+        SetLag(null);
+        _health = null;                  // после перезапуска начнём наблюдать заново
+        RaiseProfile();
+        RaiseSpeed();
+        SaveSoon();
+        _restartTimer.Stop();
+        _restartTimer.Start();
     }
 
     // ── Игра «в окошке» после смены разрешения ─────────────────────────

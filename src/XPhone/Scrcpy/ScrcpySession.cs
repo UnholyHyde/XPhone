@@ -51,6 +51,8 @@ public sealed class ScrcpySession
     internal int? RealFps =>
         Volatile.Read(ref _realFps) is >= 0 and var f && Environment.TickCount64 - Volatile.Read(ref _realFpsAt) < 3000 ? f : null;
     internal event Action<ScrcpySession>? RealFpsChanged;
+    /// <summary>Раз в секунду: сколько кадров показано и сколько пропущено (не успели показать).</summary>
+    internal event Action<ScrcpySession, int, int>? FpsSecond;
 
     /// <summary>Строка счётчика scrcpy: «INFO: 58 fps» или «INFO: 58 fps (+2 frames skipped)».</summary>
     private bool TryReadFps(string line)
@@ -64,6 +66,14 @@ public sealed class ScrcpySession
         Volatile.Write(ref _realFpsAt, Environment.TickCount64);
         Volatile.Write(ref _realFps, fps);
         RealFpsChanged?.Invoke(this);
+        int plus = rest.IndexOf("(+"), skipped = 0;
+        if (plus >= 0)
+        {
+            var tail = rest[(plus + 2)..];
+            int end = tail.IndexOf(' ');
+            if (end > 0) int.TryParse(tail[..end], out skipped);
+        }
+        FpsSecond?.Invoke(this, fps, skipped);
         return true;
     }
 

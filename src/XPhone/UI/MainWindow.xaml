@@ -176,6 +176,31 @@
                                         </StackPanel>
                                     </ToggleButton>
                                 </WrapPanel>
+
+                                <!-- Подсказка: почему картинка идёт рывками -->
+                                <Border BorderBrush="{StaticResource Line2}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0"
+                                        Visibility="{Binding HasLag, Converter={StaticResource Vis}}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:Icon Kind="triangle-alert" Size="18" Margin="0,1,10,0" VerticalAlignment="Top" />
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding LagTitle}" FontWeight="Bold" FontSize="13" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding LagHint}" Style="{StaticResource Note}" Foreground="#B4B7C0" Margin="0,4,0,0" />
+                                            <Button Style="{StaticResource BtnSm}" Margin="0,10,0,0" HorizontalAlignment="Left" Click="LagAction_Click"
+                                                    Content="{Binding LagActionText}" AutomationProperties.Name="{Binding LagActionText}"
+                                                    ToolTip="Картинка перезапустится на 1–2 секунды"
+                                                    Visibility="{Binding HasLagAction, Converter={StaticResource Vis}}" />
+                                        </StackPanel>
+                                        <Button Grid.Column="2" Style="{StaticResource BtnLink}" Click="CloseLag_Click" AutomationProperties.Name="Скрыть подсказку"
+                                                VerticalAlignment="Top" ToolTip="Скрыть до следующего подключения" Margin="4,-4,-4,0" Padding="4">
+                                            <ui:Icon Kind="x" Size="16" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
 
